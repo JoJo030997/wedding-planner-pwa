@@ -1,0 +1,14 @@
+{
+  "rules": {
+    ".read": "auth != null",
+    ".write": "auth != null",
+    "guests": {
+      ".indexOn": ["createdAt"]
+    },
+    "notes": {
+      ".indexOn": ["createdAt"]
+    },
+    "vendors": {},
+    "settings": {}
+  }
+}
