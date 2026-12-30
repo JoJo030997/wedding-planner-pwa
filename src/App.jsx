@@ -8,19 +8,124 @@ import { getAuth, signInAnonymously } from 'firebase/auth';
 import { translations } from './i18n';
 import './styles.css';
 
-// ============ Firebase init ============
-const app = initializeApp(firebaseConfig);
-const db = getDatabase(app);
-// Sign in anonymously so the Realtime Database can be locked to authenticated
-// clients (see database.rules.json). Additive + safe: this also works fine while
-// the DB is still in test mode, so deploying this change does NOT break the app.
-// Deploy the stricter rules only AFTER this build is live (see SECURITY_REMEDIATION).
-const auth = getAuth(app);
-signInAnonymously(auth).catch((e) => console.error('Anonymous sign-in failed:', e));
+// ============ Firebase / Demo init ============
+const IS_DEMO = !firebaseConfig.apiKey;
+const DEMO_KEY = 'wedding_demo_v1';
+const DEMO_EVENT = 'wedding-demo-change';
+
+const DEMO_SEED = {
+  settings: { goal: 100000, limit: 150 },
+  vendors: {
+    v1: { name: 'Hacienda San Jose', category: 'venue', location: 'Antigua Guatemala', cost: 42000, paid: 21000, status: 'partial', decidedBy: 'both', createdAt: 1700000004000 },
+    v2: { name: 'Atelier Floral & Decor', category: 'flowers', location: 'Guatemala City', cost: 14500, paid: 14500, status: 'paid', decidedBy: 'her', createdAt: 1700000003000 },
+    v3: { name: 'Luna Photography Studio', category: 'photo', location: 'Antigua Guatemala', cost: 12000, paid: 6000, status: 'chosen', decidedBy: 'both', createdAt: 1700000002000 },
+    v4: { name: 'Sonora Live Quartet', category: 'music', location: 'Guatemala City', cost: 9500, paid: 0, status: 'considering', decidedBy: 'me', createdAt: 1700000001000 },
+  },
+  guests: {
+    g1: { name: 'Carlos & Elena Mendez', addedBy: 'me', priority: 'important', relation: 'family', event: 'both', plusOne: false, createdAt: 1700000006000 },
+    g2: { name: 'Sofia Morales', addedBy: 'her', priority: 'important', relation: 'family', event: 'both', plusOne: true, createdAt: 1700000005000 },
+    g3: { name: 'Diego Ramirez', addedBy: 'me', priority: 'yes', relation: 'friend', event: 'church', plusOne: true, createdAt: 1700000004000 },
+    g4: { name: 'Valeria Castro', addedBy: 'her', priority: 'yes', relation: 'college', event: 'both', plusOne: false, createdAt: 1700000003000 },
+    g5: { name: 'Andres Herrera', addedBy: 'me', priority: 'maybe', relation: 'work', event: 'church', plusOne: false, createdAt: 1700000002000 },
+    g6: { name: 'Camila Navarro', addedBy: 'her', priority: 'yes', relation: 'friend', event: 'both', plusOne: true, createdAt: 1700000001000 },
+  },
+  notes: {
+    n1: { text: 'Warm terracotta, olive green, and ivory palette for reception tables.', who: 'her', category: 'decor', status: 'decided', link: '', createdAt: 1700000002000 },
+    n2: { text: 'Confirm shuttle pickup schedule between hotel and ceremony garden.', who: 'me', category: 'logistics', status: 'idea', link: '', createdAt: 1700000001000 },
+  },
+};
+
+function readDemoStore() {
+  try {
+    const raw = localStorage.getItem(DEMO_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) { /* fall through to seed */ }
+  localStorage.setItem(DEMO_KEY, JSON.stringify(DEMO_SEED));
+  return JSON.parse(JSON.stringify(DEMO_SEED));
+}
+
+function writeDemoStore(store) {
+  localStorage.setItem(DEMO_KEY, JSON.stringify(store));
+  window.dispatchEvent(new CustomEvent(DEMO_EVENT));
+}
+
+function getAtPath(obj, path) {
+  return path.split('/').reduce((acc, k) => (acc && acc[k] !== undefined ? acc[k] : undefined), obj);
+}
+
+function setAtPath(obj, path, value) {
+  const parts = path.split('/');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+    cur = cur[parts[i]];
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+function deleteAtPath(obj, path) {
+  const parts = path.split('/');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!cur[parts[i]]) return;
+    cur = cur[parts[i]];
+  }
+  delete cur[parts[parts.length - 1]];
+}
+
+let db = null;
+if (!IS_DEMO) {
+  const app = initializeApp(firebaseConfig);
+  db = getDatabase(app);
+  const auth = getAuth(app);
+  signInAnonymously(auth).catch((e) => console.error('Anonymous sign-in failed:', e));
+}
+
+function dbPush(path, data) {
+  if (IS_DEMO) {
+    const store = readDemoStore();
+    if (!store[path]) store[path] = {};
+    store[path]['demo-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)] = data;
+    writeDemoStore(store);
+    return;
+  }
+  push(ref(db, path), data);
+}
+
+function dbUpdate(path, patch) {
+  if (IS_DEMO) {
+    const store = readDemoStore();
+    const cur = getAtPath(store, path) || {};
+    setAtPath(store, path, { ...cur, ...patch });
+    writeDemoStore(store);
+    return;
+  }
+  update(ref(db, path), patch);
+}
+
+function dbRemove(path) {
+  if (IS_DEMO) {
+    const store = readDemoStore();
+    deleteAtPath(store, path);
+    writeDemoStore(store);
+    return;
+  }
+  remove(ref(db, path));
+}
+
+function dbSet(path, value) {
+  if (IS_DEMO) {
+    const store = readDemoStore();
+    setAtPath(store, path, value);
+    writeDemoStore(store);
+    return;
+  }
+  set(ref(db, path), value);
+}
 
 // ============ Constants ============
-const CIVIL_DATE = new Date(2026, 10, 7);   // Nov 7, 2026
-const CHURCH_DATE = new Date(2026, 11, 19); // Dec 19, 2026
+const CIVIL_DATE = IS_DEMO ? new Date(Date.now() + 45 * 86400000) : new Date(2026, 10, 7);
+const CHURCH_DATE = IS_DEMO ? new Date(Date.now() + 87 * 86400000) : new Date(2026, 11, 19);
 
 // ============ Helpers ============
 const daysUntil = (d) => Math.max(0, Math.ceil((d - new Date()) / 86400000));
@@ -28,8 +133,8 @@ const fmtQ = (n) => 'Q ' + (Number(n) || 0).toLocaleString();
 
 // ============ App ============
 export default function App() {
-  const [lang, setLang] = useState(() => localStorage.getItem('lang') || 'es');
-  const [authed, setAuthed] = useState(() => sessionStorage.getItem('authed') === '1');
+  const [lang, setLang] = useState(() => localStorage.getItem('lang') || (IS_DEMO ? 'en' : 'es'));
+  const [authed, setAuthed] = useState(() => IS_DEMO ? sessionStorage.getItem('authed') !== '0' : sessionStorage.getItem('authed') === '1');
   const [tab, setTab] = useState('home');
   const t = translations[lang];
 
@@ -41,7 +146,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header t={t} lang={lang} toggleLang={toggleLang} onLogout={() => { sessionStorage.removeItem('authed'); setAuthed(false); }} />
+      <Header t={t} lang={lang} toggleLang={toggleLang} onLogout={() => { sessionStorage.setItem('authed', '0'); setAuthed(false); }} />
       <Countdowns t={t} />
       <Tabs t={t} tab={tab} setTab={setTab} />
       <main className="content">
@@ -144,10 +249,19 @@ function Tabs({ t, tab, setTab }) {
   );
 }
 
-// ============ Firebase hooks ============
+// ============ Firebase / Demo hooks ============
 function useFirebaseList(path) {
   const [items, setItems] = useState([]);
   useEffect(() => {
+    if (IS_DEMO) {
+      const sync = () => {
+        const val = getAtPath(readDemoStore(), path) || {};
+        setItems(Object.entries(val).map(([id, data]) => ({ id, ...data })));
+      };
+      sync();
+      window.addEventListener(DEMO_EVENT, sync);
+      return () => window.removeEventListener(DEMO_EVENT, sync);
+    }
     const r = ref(db, path);
     return onValue(r, (snap) => {
       const val = snap.val() || {};
@@ -160,6 +274,15 @@ function useFirebaseList(path) {
 function useFirebaseValue(path, defaultVal) {
   const [val, setVal] = useState(defaultVal);
   useEffect(() => {
+    if (IS_DEMO) {
+      const sync = () => {
+        const v = getAtPath(readDemoStore(), path);
+        setVal(v === null || v === undefined ? defaultVal : v);
+      };
+      sync();
+      window.addEventListener(DEMO_EVENT, sync);
+      return () => window.removeEventListener(DEMO_EVENT, sync);
+    }
     const r = ref(db, path);
     return onValue(r, (snap) => {
       const v = snap.val();
@@ -229,7 +352,7 @@ function Vendors({ t }) {
   const submit = (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    push(ref(db, 'vendors'), {
+    dbPush('vendors', {
       ...form,
       cost: +form.cost || 0,
       paid: +form.paid || 0,
@@ -240,11 +363,11 @@ function Vendors({ t }) {
   };
 
   const updateField = (id, field, val) => {
-    update(ref(db, `vendors/${id}`), { [field]: (field === 'cost' || field === 'paid') ? (+val || 0) : val });
+    dbUpdate(`vendors/${id}`, { [field]: (field === 'cost' || field === 'paid') ? (+val || 0) : val });
   };
 
   const del = (id) => {
-    if (confirm(t.confirmDelete)) remove(ref(db, `vendors/${id}`));
+    if (confirm(t.confirmDelete)) dbRemove(`vendors/${id}`);
   };
 
   return (
@@ -324,16 +447,16 @@ function Guests({ t }) {
   const submit = (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    push(ref(db, 'guests'), { ...form, createdAt: Date.now() });
+    dbPush('guests', { ...form, createdAt: Date.now() });
     setForm({ name: '', addedBy: form.addedBy, priority: 'yes', relation: 'family', event: 'both', plusOne: false });
     setShowForm(false);
   };
 
   const updateField = (id, field, val) => {
-    update(ref(db, `guests/${id}`), { [field]: val });
+    dbUpdate(`guests/${id}`, { [field]: val });
   };
 
-  const del = (id) => { if (confirm(t.confirmDelete)) remove(ref(db, `guests/${id}`)); };
+  const del = (id) => { if (confirm(t.confirmDelete)) dbRemove(`guests/${id}`); };
 
   const filtered = view === 'all' ? guests : guests.filter(g => g.addedBy === view);
   const likely = guests.filter(g => g.priority !== 'no').length;
@@ -344,7 +467,7 @@ function Guests({ t }) {
     <div>
       <div className="limit-card">
         <div className="limit-row">
-          <label>{t.guestLimit}: <input type="number" value={limit} onChange={(e) => set(ref(db, 'settings/limit'), +e.target.value || 0)} /></label>
+          <label>{t.guestLimit}: <input type="number" value={limit} onChange={(e) => dbSet('settings/limit', +e.target.value || 0)} /></label>
           <div className={`count-badge ${over ? 'over' : 'ok'}`}>
             <strong>{likely}</strong> / {limit} {t.likely}
           </div>
@@ -441,7 +564,7 @@ function Budget({ t }) {
       <div className="form-card">
         <label>
           {t.budgetGoal}
-          <input type="number" value={goal} onChange={(e) => set(ref(db, 'settings/goal'), +e.target.value || 0)} />
+          <input type="number" value={goal} onChange={(e) => dbSet('settings/goal', +e.target.value || 0)} />
         </label>
       </div>
 
@@ -486,13 +609,13 @@ function Notes({ t }) {
   const submit = (e) => {
     e.preventDefault();
     if (!form.text.trim()) return;
-    push(ref(db, 'notes'), { ...form, createdAt: Date.now() });
+    dbPush('notes', { ...form, createdAt: Date.now() });
     setForm({ text: '', who: form.who, category: 'decor', status: 'idea', link: '' });
     setShowForm(false);
   };
 
-  const updateField = (id, field, val) => update(ref(db, `notes/${id}`), { [field]: val });
-  const del = (id) => { if (confirm(t.confirmDelete)) remove(ref(db, `notes/${id}`)); };
+  const updateField = (id, field, val) => dbUpdate(`notes/${id}`, { [field]: val });
+  const del = (id) => { if (confirm(t.confirmDelete)) dbRemove(`notes/${id}`); };
 
   return (
     <div>
